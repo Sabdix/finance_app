@@ -237,6 +237,8 @@ function TransactionForm({
 
   const target = accounts.find((a) => a.id === toAccountId)
   const isCardPayment = mode === 'transfer' && target?.type === 'credit'
+  // Disponible de cada cajita en el mes de la fecha elegida (una fecha incompleta usa el mes actual).
+  const budget = useApi(() => window.api.getBudgetMonth(/^\d{4}-\d{2}/.test(date) ? date.slice(0, 7) : today().slice(0, 7)), [date.slice(0, 7)])
   const kindCategories = categories.filter((c) => c.kind === (mode === 'income' ? 'income' : 'expense'))
   const isSplit = mode === 'expense' && split
 
@@ -334,7 +336,10 @@ function TransactionForm({
   }
 
   const options = accountOptions(accounts)
-  const catOptions = categoryOptions(kindCategories)
+  const availableByCategory = new Map(budget?.rows.map((r) => [r.categoryId, r.available]))
+  const catOptions = categoryOptions(kindCategories).map((o) =>
+    o.value !== null && availableByCategory.has(o.value) ? { ...o, detail: `disponible ${formatMoney(availableByCategory.get(o.value)!)}` } : o
+  )
 
   return (
     <form onSubmit={submit}>
