@@ -80,7 +80,7 @@ function ReportBody({ report }: { report: Report }) {
       <div className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-5">
         <Card className="xl:col-span-3">
           <h2 className="mb-1 font-semibold">Ingresos y gastos por mes</h2>
-          <p className="mb-4 text-xs text-slate-500">Las compras a meses cuentan con la cuota de cada mes.</p>
+          <p className="mb-4 text-xs text-slate-500">Las compras a meses cuentan por su total, en el mes de la compra.</p>
           <IncomeSpendingChart months={report.months} income={report.income} spending={report.spending} />
         </Card>
         <Card className="xl:col-span-2">

@@ -9,21 +9,13 @@ type Row = Record<string, unknown>
 
 const isMonth = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s)
 
-// Actividad por cajita y mes. Las compras a meses no cuentan por su total sino por la cuota de cada mes.
+// Actividad por cajita y mes. Las compras a meses cuentan por su total, en el mes de la compra.
 // El reporte de gastos usa la misma definición, para que ambos cuadren.
 export const CATEGORY_ACTIVITY_SQL = `
   -- Gastos y reembolsos en categorías de gasto
   SELECT t.category_id AS categoryId, substr(t.date, 1, 7) AS month, SUM(t.amount) AS amount
   FROM transactions t JOIN categories c ON c.id = t.category_id AND c.kind = 'expense'
-  WHERE t.transfer_id IS NULL AND t.installment_plan_id IS NULL
-  GROUP BY 1, 2
-
-  UNION ALL
-  -- Cuotas de MSI, en el mes en que vencen
-  SELECT p.category_id, substr(i.due_date, 1, 7), -SUM(i.amount)
-  FROM installments i
-  JOIN installment_plans p ON p.id = i.plan_id
-  JOIN categories c ON c.id = p.category_id AND c.kind = 'expense'
+  WHERE t.transfer_id IS NULL
   GROUP BY 1, 2
 `
 
@@ -36,16 +28,7 @@ const ACTIVITY_SQL = `
   FROM transactions t
   JOIN categories c ON c.id = t.category_id AND c.kind = 'expense'
   JOIN categories pc ON pc.account_id = t.account_id AND pc.kind = 'card_payment'
-  WHERE t.transfer_id IS NULL AND t.installment_plan_id IS NULL
-  GROUP BY 1, 2
-
-  UNION ALL
-  -- Igual para las cuotas de MSI
-  SELECT pc.id, substr(i.due_date, 1, 7), SUM(i.amount)
-  FROM installments i
-  JOIN installment_plans p ON p.id = i.plan_id
-  JOIN categories c ON c.id = p.category_id AND c.kind = 'expense'
-  JOIN categories pc ON pc.account_id = p.account_id AND pc.kind = 'card_payment'
+  WHERE t.transfer_id IS NULL
   GROUP BY 1, 2
 
   UNION ALL
@@ -59,7 +42,7 @@ const ACTIVITY_SQL = `
 // Entradas que alimentan "Por asignar": ingresos categorizados y entradas sin categoría.
 // Un gasto sin categoría en débito/efectivo sale directo de "Por asignar".
 export const INFLOW_WHERE = `
-  t.transfer_id IS NULL AND t.installment_plan_id IS NULL AND (
+  t.transfer_id IS NULL AND (
     c.kind = 'income' OR (t.category_id IS NULL AND (a.type <> 'credit' OR t.amount > 0))
   )`
 

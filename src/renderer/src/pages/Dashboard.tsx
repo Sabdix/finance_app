@@ -32,8 +32,7 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
   const msiPending = active.reduce((s, a) => s + a.msiPending, 0)
   const netWorth = active.reduce((s, a) => s + a.balance, 0)
 
-  // Gasto del mes por categoría: las compras a meses cuentan solo con la cuota que vence este mes,
-  // que es lo que realmente sale del presupuesto mensual.
+  // Gasto del mes por categoría: las compras a meses cuentan por su total, en el mes de la compra.
   const month = today().slice(0, 7)
   const byCategory = new Map<string, number>()
   const add = (name: string | null, cents: number): void => {
@@ -41,12 +40,11 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
     byCategory.set(key, (byCategory.get(key) ?? 0) + cents)
   }
   for (const t of transactions) {
-    if (t.date.startsWith(month) && t.amount < 0 && !t.transferId && !t.installmentPlanId) add(t.categoryName, -t.amount)
+    if (t.date.startsWith(month) && t.amount < 0 && !t.transferId) add(t.categoryName, -t.amount)
   }
   const msiThisMonth = plans.flatMap((p) =>
     p.installments.filter((i) => i.dueDate.startsWith(month)).map((i) => ({ plan: p, installment: i }))
   )
-  for (const { plan, installment } of msiThisMonth) add(plan.categoryName, installment.amount)
   const spending = [...byCategory].sort((a, b) => b[1] - a[1])
   const spentTotal = spending.reduce((s, [, v]) => s + v, 0)
 

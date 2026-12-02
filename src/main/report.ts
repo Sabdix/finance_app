@@ -13,13 +13,7 @@ const isMonth = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-(0
 const UNCATEGORIZED_SQL = `
   SELECT NULL AS categoryId, substr(date, 1, 7) AS month, SUM(amount) AS amount
   FROM transactions
-  WHERE category_id IS NULL AND transfer_id IS NULL AND installment_plan_id IS NULL AND amount < 0
-  GROUP BY 2
-
-  UNION ALL
-  SELECT NULL, substr(i.due_date, 1, 7), -SUM(i.amount)
-  FROM installments i JOIN installment_plans p ON p.id = i.plan_id
-  WHERE p.category_id IS NULL
+  WHERE category_id IS NULL AND transfer_id IS NULL AND amount < 0
   GROUP BY 2
 `
 

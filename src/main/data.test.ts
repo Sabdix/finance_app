@@ -39,14 +39,14 @@ beforeAll(() => {
 })
 
 describe('reporte', () => {
-  it('cuenta gastos por categoría y mes, las cuotas MSI en su mes y los ingresos', () => {
+  it('cuenta gastos por categoría y mes, las compras MSI por su total y los ingresos', () => {
     const r = api.getReport('2026-09', '2026-12')
     expect(r.months).toEqual(['2026-09', '2026-10', '2026-11', '2026-12'])
     expect(r.income).toEqual([5000000, 0, 0, 0])
     const súper = r.categories.find((c) => c.name === 'Supermercado')!
-    expect(súper.amounts).toEqual([12345, 100000, 100000, 100000])
+    expect(súper.amounts).toEqual([312345, 0, 0, 0])
     expect(r.categories.find((c) => c.categoryId === null)!.amounts).toEqual([0, 50000, 0, 0])
-    expect(r.spending).toEqual([12345, 150000, 100000, 100000])
+    expect(r.spending).toEqual([312345, 50000, 0, 0])
   })
 
   it('rechaza periodos inválidos', () => {

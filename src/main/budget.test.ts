@@ -63,14 +63,14 @@ describe('presupuesto (cajitas)', () => {
     expect(api.getBudgetMonth(OCT).readyToAssign).toBe(before)
   })
 
-  it('una compra a meses solo pesa en el presupuesto con la cuota de cada mes', () => {
+  it('una compra a meses pesa en el presupuesto con su total, en el mes de la compra', () => {
     api.createInstallmentPlan({
       accountId: card, categoryId: food, description: 'Refri', purchaseDate: '2026-10-05', totalAmount: 1200000, months: 12, firstDueDate: '2026-10-10'
     })
-    expect(row(OCT, food)).toMatchObject({ activity: -400000, available: 100000 })
-    expect(row(OCT, cardCajita).available).toBe(100000)
-    // En noviembre se arrastra lo que sobró y entra la segunda cuota.
-    expect(row(NOV, food)).toMatchObject({ carryover: 100000, activity: -100000, available: 0 })
+    expect(row(OCT, food)).toMatchObject({ activity: -1500000, available: -1000000 })
+    expect(row(OCT, cardCajita).available).toBe(1200000)
+    // En noviembre se arrastra el faltante y las cuotas ya no mueven el presupuesto.
+    expect(row(NOV, food)).toMatchObject({ carryover: -1000000, activity: 0, available: -1000000 })
   })
 
   it('mueve dinero entre cajitas y desde "Por asignar"', () => {
