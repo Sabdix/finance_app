@@ -184,6 +184,22 @@ export interface BudgetMoveInput {
   fromCategoryId: number | null
   toCategoryId: number | null
   amount: number
+  /** Por qué se movió el dinero (opcional). */
+  note?: string
+}
+
+/** Un movimiento de dinero entre cajitas ya registrado. null en from/to = "Por asignar". */
+export interface BudgetMove {
+  id: number
+  month: string
+  fromCategoryId: number | null
+  fromName: string | null
+  toCategoryId: number | null
+  toName: string | null
+  amount: number
+  note: string
+  /** Cuándo se hizo, en UTC: 'YYYY-MM-DD HH:MM:SS'. */
+  createdAt: string
 }
 
 export interface ReportCategory {

@@ -82,6 +82,21 @@ describe('presupuesto (cajitas)', () => {
     expect(row(OCT, cardCajita).assigned).toBe(20000)
   })
 
+  it('guarda el historial de dinero movido entre cajitas por mes', () => {
+    api.moveBudget({ month: OCT, fromCategoryId: food, toCategoryId: null, amount: 100, note: '  sobró  ' })
+    const moves = api.listBudgetMoves(OCT)
+    expect(moves.map((m) => [m.fromName, m.toName, m.amount, m.note])).toEqual([
+      ['Supermercado', null, 100, 'sobró'],
+      ['Supermercado', 'Pago Visa', 20000, ''],
+      [null, 'Supermercado', 50000, '']
+    ])
+    expect(moves[0].createdAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    expect(api.listBudgetMoves(NOV)).toEqual([])
+    // Revertir para no afectar las pruebas siguientes.
+    api.moveBudget({ month: OCT, fromCategoryId: null, toCategoryId: food, amount: 100 })
+    expect(() => api.moveBudget({ month: OCT, fromCategoryId: null, toCategoryId: food, amount: 1, note: 'x'.repeat(201) })).toThrow(/200/)
+  })
+
   it('copia lo asignado del mes anterior solo donde no hay asignación', () => {
     api.setAllocation(cardCajita, NOV, 1)
     expect(api.copyPreviousMonthAllocations(NOV)).toBe(1)

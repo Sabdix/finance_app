@@ -147,6 +147,19 @@ const MIGRATIONS: string[] = [
   );
   ALTER TABLE transactions ADD COLUMN split_id INTEGER REFERENCES splits(id) ON DELETE CASCADE;
   CREATE INDEX idx_transactions_split ON transactions(split_id) WHERE split_id IS NOT NULL;
+  `,
+  // Historial de dinero movido entre cajitas. NULL en from/to = "Por asignar".
+  `
+  CREATE TABLE budget_moves (
+    id               INTEGER PRIMARY KEY,
+    month            TEXT    NOT NULL,
+    from_category_id INTEGER REFERENCES categories(id),
+    to_category_id   INTEGER REFERENCES categories(id),
+    amount           INTEGER NOT NULL CHECK (amount > 0),
+    note             TEXT    NOT NULL DEFAULT '',
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_budget_moves_month ON budget_moves(month);
   `
 ]
 

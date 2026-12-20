@@ -17,6 +17,7 @@ export function BudgetPage() {
   const budget = useApi(() => window.api.getBudgetMonth(month), [month])
   const mutate = useMutate()
   const [move, setMove] = useState<MoveDraft | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
 
   if (!budget) return null
   const groups = new Map<string, BudgetRow[]>()
@@ -68,6 +69,9 @@ export function BudgetPage() {
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => setMove({ from: null, to: null, amount: 0 })}>
             Mover dinero
+          </Button>
+          <Button variant="secondary" onClick={() => setShowHistory(true)}>
+            Historial
           </Button>
           <Button variant="secondary" onClick={() => mutate(() => window.api.copyPreviousMonthAllocations(month))}>
             Asignar como el mes pasado
@@ -149,6 +153,10 @@ export function BudgetPage() {
       <Modal title="Mover dinero entre cajitas" open={move !== null} onClose={() => setMove(null)}>
         {move && <MoveForm draft={move} rows={budget.rows} readyToAssign={rta} month={month} onDone={() => setMove(null)} />}
       </Modal>
+
+      <Modal title={`Dinero movido en ${formatMonth(month).toLowerCase()}`} open={showHistory} onClose={() => setShowHistory(false)} wide>
+        {showHistory && <MoveHistory month={month} />}
+      </Modal>
     </>
   )
 }
@@ -221,6 +229,7 @@ function MoveForm({
   const [from, setFrom] = useState<number | null>(draft.from)
   const [to, setTo] = useState<number | null>(draft.to)
   const [amount, setAmount] = useState(draft.amount > 0 ? centsToInput(draft.amount) : '')
+  const [note, setNote] = useState('')
 
   const options: SelectOption<number | null>[] = [
     { value: null, label: 'Por asignar', detail: formatMoney(readyToAssign) },
@@ -238,7 +247,7 @@ function MoveForm({
     const cents = parseMoney(amount)
     if (!cents) return showError('Escribe un monto válido')
     if (from === to) return showError('Elige dos cajitas distintas')
-    if (await mutate(() => window.api.moveBudget({ month, fromCategoryId: from, toCategoryId: to, amount: cents }))) onDone()
+    if (await mutate(() => window.api.moveBudget({ month, fromCategoryId: from, toCategoryId: to, amount: cents, note }))) onDone()
   }
 
   return (
@@ -252,7 +261,51 @@ function MoveForm({
       <Field label="Monto">
         <MoneyInput value={amount} onChange={setAmount} autoFocus />
       </Field>
+      <Field label="Nota">
+        <input className={inputClass} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="Opcional: por qué lo mueves" />
+      </Field>
       <FormActions onCancel={onDone} submitLabel="Mover" />
     </form>
+  )
+}
+
+/** `created_at` viene en UTC ('YYYY-MM-DD HH:MM:SS'); se muestra en hora local. */
+function formatMovedAt(utc: string): string {
+  return new Date(`${utc.replace(' ', 'T')}Z`).toLocaleString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+function MoveHistory({ month }: { month: string }) {
+  const moves = useApi(() => window.api.listBudgetMoves(month), [month])
+  if (!moves) return null
+  if (moves.length === 0) return <p className="text-sm text-slate-500">No se ha movido dinero entre cajitas este mes.</p>
+  return (
+    <div className="max-h-[60vh] overflow-y-auto">
+      <table className="w-full text-sm">
+        <thead className="border-b border-slate-200 text-left text-xs text-slate-500 uppercase">
+          <tr>
+            <th className="py-2 pr-3 font-medium">Cuándo</th>
+            <th className="px-3 py-2 font-medium">Movimiento</th>
+            <th className="py-2 pl-3 text-right font-medium">Monto</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {moves.map((m) => (
+            <tr key={m.id}>
+              <td className="py-2 pr-3 align-top whitespace-nowrap text-slate-500">{formatMovedAt(m.createdAt)}</td>
+              <td className="px-3 py-2">
+                {m.fromName ?? 'Por asignar'} → {m.toName ?? 'Por asignar'}
+                {m.note && <div className="text-xs text-slate-500">{m.note}</div>}
+              </td>
+              <td className="py-2 pl-3 text-right align-top tabular-nums">{formatMoney(m.amount)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }

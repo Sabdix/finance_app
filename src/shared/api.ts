@@ -4,6 +4,7 @@ import type {
   CsvExportKind,
   Report,
   BudgetMonth,
+  BudgetMove,
   BudgetMoveInput,
   AccountWithBalance,
   Category,
@@ -45,6 +46,8 @@ export interface Api {
   getBudgetMonth(month: string): BudgetMonth
   setAllocation(categoryId: number, month: string, amount: number): void
   moveBudget(input: BudgetMoveInput): void
+  /** Historial de dinero movido entre cajitas en ese mes, del más reciente al más antiguo. */
+  listBudgetMoves(month: string): BudgetMove[]
   /** Copia lo asignado el mes anterior a las cajitas que aún no tienen asignación este mes. */
   copyPreviousMonthAllocations(month: string): number
 
@@ -87,6 +90,7 @@ export const API_METHODS = [
   'getBudgetMonth',
   'setAllocation',
   'moveBudget',
+  'listBudgetMoves',
   'copyPreviousMonthAllocations',
   'getReport',
   'getBackupInfo',

@@ -1,11 +1,13 @@
 import type { Api } from '@shared/api'
 import { rollBudget, type MonthAmount } from '@shared/budget'
 import { shiftMonth } from '@shared/dates'
-import type { BudgetRow } from '@shared/types'
+import type { BudgetMove, BudgetRow } from '@shared/types'
 import { getDb } from './db/connection'
 import { check } from './db/validate'
 
 type Row = Record<string, unknown>
+
+const MAX_MOVE_NOTE = 200
 
 const isMonth = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s)
 
@@ -46,7 +48,10 @@ export const INFLOW_WHERE = `
     c.kind = 'income' OR (t.category_id IS NULL AND (a.type <> 'credit' OR t.amount > 0))
   )`
 
-export const budgetApi: Pick<Api, 'getBudgetMonth' | 'setAllocation' | 'moveBudget' | 'copyPreviousMonthAllocations'> = {
+export const budgetApi: Pick<
+  Api,
+  'getBudgetMonth' | 'setAllocation' | 'moveBudget' | 'listBudgetMoves' | 'copyPreviousMonthAllocations'
+> = {
   getBudgetMonth(month) {
     check(isMonth(month), 'Mes inválido')
     const db = getDb()
@@ -121,10 +126,11 @@ export const budgetApi: Pick<Api, 'getBudgetMonth' | 'setAllocation' | 'moveBudg
     }
   },
 
-  moveBudget({ month, fromCategoryId, toCategoryId, amount }) {
+  moveBudget({ month, fromCategoryId, toCategoryId, amount, note }) {
     check(isMonth(month), 'Mes inválido')
     check(Number.isInteger(amount) && amount > 0, 'El monto debe ser mayor a cero')
     check(fromCategoryId !== toCategoryId, 'Elige dos cajitas distintas')
+    check(note === undefined || (typeof note === 'string' && note.length <= MAX_MOVE_NOTE), `La nota admite hasta ${MAX_MOVE_NOTE} caracteres`)
     const db = getDb()
     const adjust = db.prepare(
       `INSERT INTO budget_allocations (category_id, month, amount) VALUES (?, ?, ?)
@@ -135,7 +141,41 @@ export const budgetApi: Pick<Api, 'getBudgetMonth' | 'setAllocation' | 'moveBudg
       if (fromCategoryId !== null) adjust.run(fromCategoryId, month, -amount)
       if (toCategoryId !== null) adjust.run(toCategoryId, month, amount)
       db.prepare('DELETE FROM budget_allocations WHERE amount = 0').run()
+      db.prepare('INSERT INTO budget_moves (month, from_category_id, to_category_id, amount, note) VALUES (?, ?, ?, ?, ?)').run(
+        month,
+        fromCategoryId,
+        toCategoryId,
+        amount,
+        note?.trim() ?? ''
+      )
     })()
+  },
+
+  listBudgetMoves(month) {
+    check(isMonth(month), 'Mes inválido')
+    const rows = getDb()
+      .prepare(
+        `SELECT m.*, f.name AS from_name, t.name AS to_name
+         FROM budget_moves m
+         LEFT JOIN categories f ON f.id = m.from_category_id
+         LEFT JOIN categories t ON t.id = m.to_category_id
+         WHERE m.month = ?
+         ORDER BY m.id DESC`
+      )
+      .all(month) as Row[]
+    return rows.map(
+      (r): BudgetMove => ({
+        id: r.id as number,
+        month: r.month as string,
+        fromCategoryId: r.from_category_id as number | null,
+        fromName: r.from_name as string | null,
+        toCategoryId: r.to_category_id as number | null,
+        toName: r.to_name as string | null,
+        amount: r.amount as number,
+        note: r.note as string,
+        createdAt: r.created_at as string
+      })
+    )
   },
 
   copyPreviousMonthAllocations(month) {
