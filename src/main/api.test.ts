@@ -83,6 +83,33 @@ describe('api con SQLite real', () => {
     expect(balance(card)).toBe(-60000)
   })
 
+  it('divide una compra a meses entre varias categorías', () => {
+    const clothes = api.listCategories().find((c) => c.name === 'Ropa')!.id
+    const before = balance(card)
+    const base = { accountId: card, categoryId: null, description: 'Liverpool', purchaseDate: '2026-03-01', totalAmount: 600000, months: 6, firstDueDate: '2026-04-10' }
+    const planId = api.createInstallmentPlan({
+      ...base,
+      categorySplits: [{ categoryId: food, amount: 200000 }, { categoryId: clothes, amount: 400000 }]
+    })
+    expect(balance(card)).toBe(before - 600000)
+    const plan = api.listInstallmentPlans().find((p) => p.id === planId)!
+    expect(plan.categoryParts.map((p) => [p.categoryId, p.amount])).toEqual([[food, 200000], [clothes, 400000]])
+    expect(plan.installments).toHaveLength(6)
+
+    const charges = api.listTransactions({ accountId: card }).filter((t) => t.installmentPlanId === planId)
+    expect(charges).toHaveLength(2)
+    expect(charges.every((t) => t.splitId !== null && t.splitParts?.length === 2)).toBe(true)
+    expect(() => api.deleteTransaction(charges[0].id)).toThrow(/MSI/)
+
+    expect(() => api.createInstallmentPlan({ ...base, categorySplits: [{ categoryId: food, amount: 600000 }] })).toThrow(/dos partes/)
+    expect(() => api.createInstallmentPlan({ ...base, categorySplits: [{ categoryId: food, amount: 300000 }, { categoryId: food, amount: 300000 }] })).toThrow(/repitas/)
+    expect(() => api.createInstallmentPlan({ ...base, categorySplits: [{ categoryId: food, amount: 100000 }, { categoryId: clothes, amount: 100000 }] })).toThrow(/sumar/)
+
+    api.deleteInstallmentPlan(planId)
+    expect(balance(card)).toBe(before)
+    expect(api.listTransactions({ accountId: card }).some((t) => t.installmentPlanId === planId)).toBe(false)
+  })
+
   it('guarda observaciones en cuentas y movimientos, y en ambos lados de una transferencia', () => {
     const base = { name: 'Nómina', type: 'debit' as const, openingBalance: 1000000, creditLimit: null, statementDay: null, dueDay: null }
     api.updateAccount(debit, { ...base, notes: '  Cuenta de nómina\nCLABE en el cajón  \n\n' })

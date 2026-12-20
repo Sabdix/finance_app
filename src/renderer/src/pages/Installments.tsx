@@ -1,8 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { firstDueDateFor, formatDate, today } from '@shared/dates'
 import { buildSchedule, planProgress } from '@shared/installments'
-import { formatMoney, parseMoney } from '@shared/money'
-import type { AccountWithBalance, Category, InstallmentPlan } from '@shared/types'
+import { centsToInput, formatMoney, parseMoney } from '@shared/money'
+import type { AccountWithBalance, Category, InstallmentCategoryPart, InstallmentPlan } from '@shared/types'
 import { AccountDot, accountOptions, categoryOptions, SearchSelect } from '../components/SearchSelect'
 import { Badge, Button, Card, Empty, Field, FormActions, inputClass, Modal, MoneyInput, PageHeader, ProgressBar, Stat } from '../components/ui'
 import { useApi, useMutate, useShowError } from '../lib/data'
@@ -103,7 +103,9 @@ function PlanCard({ plan }: { plan: InstallmentPlan }) {
           <div className="mt-0.5 text-xs text-slate-500">
             <AccountDot color={plan.accountColor} className="mr-1 size-2" />
             {plan.accountName} · {formatDate(plan.purchaseDate)}
-            {plan.categoryName && ` · ${plan.categoryName}`}
+            {plan.categoryParts.length > 1
+              ? ` · ${plan.categoryParts.map((c) => `${c.categoryName ?? 'Sin categoría'} ${formatMoney(c.amount)}`).join(' · ')}`
+              : plan.categoryName && ` · ${plan.categoryName}`}
           </div>
         </div>
         <div className="text-right">
@@ -190,6 +192,29 @@ function PlanCard({ plan }: { plan: InstallmentPlan }) {
   )
 }
 
+/** Una categoría de la compra dividida mientras se captura; `key` solo sirve para React. */
+interface CategoryRow {
+  key: number
+  categoryId: number | null
+  amount: string
+}
+
+function SplitToggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+  return (
+    <button
+      type="button"
+      className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+      onClick={(e) => {
+        // Dentro de un <label>, evitar que el clic abra también la lista de categorías.
+        e.preventDefault()
+        onChange()
+      }}
+    >
+      {checked ? 'No dividir' : 'Dividir entre categorías'}
+    </button>
+  )
+}
+
 function suggestedFirstDue(card: AccountWithBalance | undefined, purchaseDate: string): string | null {
   if (!card?.statementDay || !card.dueDay || !purchaseDate) return null
   return firstDueDateFor(purchaseDate, card.statementDay, card.dueDay)
@@ -209,18 +234,86 @@ function PlanForm({ cards, categories, onDone }: { cards: AccountWithBalance[]; 
   const [firstDueOverride, setFirstDueOverride] = useState<string | null>(null)
   const firstDueDate = firstDueOverride ?? suggestedFirstDue(card, purchaseDate) ?? ''
 
+  const [split, setSplit] = useState(false)
+  const [parts, setParts] = useState<CategoryRow[]>([])
+
   const totalCents = parseMoney(total)
   const schedule = useMemo(
     () => (totalCents && months > 0 && firstDueDate ? buildSchedule(totalCents, months, firstDueDate) : []),
     [totalCents, months, firstDueDate]
   )
+  const assigned = parts.reduce((acc, p) => acc + (parseMoney(p.amount) ?? 0), 0)
+  const remaining = (totalCents ?? 0) - assigned
+  const catOptions = categoryOptions(categories)
+
+  function toggleSplit(): void {
+    if (split) {
+      if (parts.length > 0) setCategoryId(parts[0].categoryId)
+      setSplit(false)
+      return
+    }
+    // La primera parte conserva la categoría elegida; la segunda se elige.
+    if (parts.length < 2)
+      setParts([
+        { key: 0, categoryId, amount: '' },
+        { key: 1, categoryId: null, amount: '' }
+      ])
+    setSplit(true)
+  }
+
+  function updatePart(key: number, change: Partial<CategoryRow>): void {
+    setParts((rows) => rows.map((p) => (p.key === key ? { ...p, ...change } : p)))
+  }
+
+  /** Valida las partes; si exactamente una quedó vacía, se completa con lo que falta. */
+  function readSplits(totalAmount: number): InstallmentCategoryPart[] | string {
+    if (parts.length < 2) return 'Agrega al menos dos categorías para dividir la compra'
+    if (new Set(parts.map((p) => p.categoryId)).size < parts.length) return 'Dos partes tienen la misma categoría; cambia una o júntalas'
+    const result: InstallmentCategoryPart[] = []
+    let blank: InstallmentCategoryPart | null = null
+    for (const p of parts) {
+      if (!p.amount.trim()) {
+        if (blank) return 'Escribe el monto de cada categoría (puedes dejar solo una vacía para que se complete sola)'
+        blank = { categoryId: p.categoryId, amount: 0 }
+        result.push(blank)
+        continue
+      }
+      const cents = parseMoney(p.amount)
+      if (!cents) return 'Cada categoría necesita un monto mayor a cero'
+      result.push({ categoryId: p.categoryId, amount: cents })
+    }
+    const sum = result.reduce((acc, p) => acc + p.amount, 0)
+    if (blank) {
+      if (sum >= totalAmount) return 'Las otras categorías ya cubren el total; quita la vacía o ajusta los montos'
+      blank.amount = totalAmount - sum
+      return result
+    }
+    if (sum !== totalAmount)
+      return sum < totalAmount ? `Faltan ${formatMoney(totalAmount - sum)} por repartir` : `Las partes suman ${formatMoney(sum - totalAmount)} más que el total`
+    return result
+  }
 
   async function submit(e: FormEvent): Promise<void> {
     e.preventDefault()
     if (!totalCents) return showError('Escribe el monto total de la compra')
     if (!firstDueDate) return showError('Indica la fecha del primer pago')
+    let categorySplits: InstallmentCategoryPart[] | undefined
+    if (split) {
+      const read = readSplits(totalCents)
+      if (typeof read === 'string') return showError(read)
+      categorySplits = read
+    }
     const ok = await mutate(() =>
-      window.api.createInstallmentPlan({ accountId, categoryId, description, purchaseDate, totalAmount: totalCents, months, firstDueDate })
+      window.api.createInstallmentPlan({
+        accountId,
+        categoryId: categorySplits?.[0].categoryId ?? categoryId,
+        description,
+        purchaseDate,
+        totalAmount: totalCents,
+        months,
+        firstDueDate,
+        categorySplits
+      })
     )
     if (ok) onDone()
   }
@@ -231,9 +324,11 @@ function PlanForm({ cards, categories, onDone }: { cards: AccountWithBalance[]; 
         <Field label="Tarjeta">
           <SearchSelect value={accountId} onChange={setAccountId} options={accountOptions(cards)} />
         </Field>
-        <Field label="Categoría">
-          <SearchSelect value={categoryId} onChange={setCategoryId} options={categoryOptions(categories)} />
-        </Field>
+        {!split && (
+          <Field label="Categoría" hint={<SplitToggle checked={false} onChange={toggleSplit} />}>
+            <SearchSelect value={categoryId} onChange={setCategoryId} options={catOptions} />
+          </Field>
+        )}
       </div>
       <Field label="¿Qué compraste?">
         <input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} autoFocus placeholder="Laptop, refrigerador..." />
@@ -272,6 +367,61 @@ function PlanForm({ cards, categories, onDone }: { cards: AccountWithBalance[]; 
       >
         <input type="date" className={inputClass} value={firstDueDate} onChange={(e) => setFirstDueOverride(e.target.value)} />
       </Field>
+
+      {split && (
+        <div className="mb-3">
+          <div className="mb-1 flex items-baseline justify-between">
+            <span className="text-sm font-medium text-slate-700">Categorías de la compra</span>
+            <SplitToggle checked onChange={toggleSplit} />
+          </div>
+          <div className="space-y-2">
+            {parts.map((p) => (
+              <div key={p.key} className="flex items-center gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200">
+                <SearchSelect
+                  className="min-w-0 flex-1"
+                  aria-label="Categoría"
+                  value={p.categoryId}
+                  onChange={(id) => updatePart(p.key, { categoryId: id })}
+                  options={catOptions}
+                />
+                <MoneyInput
+                  className={`${inputClass} w-32! shrink-0 text-right`}
+                  value={p.amount}
+                  onChange={(v) => updatePart(p.key, { amount: v })}
+                  placeholder={!p.amount && remaining > 0 ? centsToInput(remaining) : '0.00'}
+                  aria-label="Monto de esta categoría"
+                />
+                <button
+                  type="button"
+                  className="shrink-0 rounded-md px-2 py-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 disabled:invisible"
+                  onClick={() => setParts(parts.filter((x) => x.key !== p.key))}
+                  disabled={parts.length <= 2}
+                  aria-label="Quitar categoría"
+                  title="Quitar categoría"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex items-center justify-between text-xs">
+            <Button
+              type="button"
+              variant="ghost"
+              className="-ml-3"
+              onClick={() => setParts([...parts, { key: Math.max(-1, ...parts.map((x) => x.key)) + 1, categoryId: null, amount: '' }])}
+            >
+              + Agregar categoría
+            </Button>
+            <span className={remaining === 0 ? 'text-emerald-600' : remaining < 0 ? 'text-rose-600' : 'text-slate-500'}>
+              {remaining === 0 ? 'Total cubierto' : remaining > 0 ? `Falta ${formatMoney(remaining)}` : `Sobran ${formatMoney(-remaining)}`}
+            </span>
+          </div>
+          <span className="mt-1 block text-xs text-slate-500">
+            Las cuotas se calculan sobre el total. Si dejas un monto vacío, se completa con lo que falta.
+          </span>
+        </div>
+      )}
 
       {schedule.length > 0 && (
         <div className="mt-2 rounded-lg bg-slate-50 p-3 text-sm">

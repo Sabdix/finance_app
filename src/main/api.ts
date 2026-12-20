@@ -9,6 +9,7 @@ import type {
   Category,
   CategoryInput,
   Installment,
+  InstallmentCategoryPart,
   InstallmentPlan,
   SplitPart,
   Transaction,
@@ -97,6 +98,17 @@ function validateSplits(input: TransactionInput): void {
     .prepare('SELECT COUNT(*) AS n FROM accounts WHERE id IN (SELECT value FROM json_each(?))')
     .get(JSON.stringify(accountIds)) as Row
   check(found.n === accountIds.length, 'Una de las cuentas no existe')
+}
+
+function validateInstallmentSplits(splits: InstallmentCategoryPart[], total: number): void {
+  check(Array.isArray(splits), 'División inválida')
+  check(splits.length >= 2, 'Para dividir la compra entre categorías usa al menos dos partes')
+  check(
+    splits.every((p) => (p?.categoryId === null || Number.isInteger(p?.categoryId)) && isPositiveCents(p.amount)),
+    'Cada categoría de la compra necesita un monto mayor a cero'
+  )
+  check(new Set(splits.map((p) => p.categoryId)).size === splits.length, 'No repitas la misma categoría en la compra a meses')
+  check(splits.reduce((acc, p) => acc + p.amount, 0) === total, 'Las partes deben sumar el monto total')
 }
 
 /** Inserta un gasto o ingreso; si trae `splits`, un movimiento por parte, ligados por un split. Devuelve el id del primero. */
@@ -419,21 +431,43 @@ export const api: Api = {
     const installments = (db.prepare('SELECT * FROM installments ORDER BY plan_id, number').all() as Row[]).map(
       toInstallment
     )
-    return plans.map(
-      (p): InstallmentPlan => ({
+    // El reparto por categoría sale de los cargos de la compra en la tarjeta (uno por categoría).
+    const parts = new Map<number, InstallmentPlan['categoryParts']>()
+    const charges = db
+      .prepare(
+        `SELECT t.installment_plan_id, t.category_id, c.name AS category_name, t.amount
+         FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+         WHERE t.installment_plan_id IS NOT NULL ORDER BY t.id`
+      )
+      .all() as Row[]
+    for (const t of charges) {
+      const list = parts.get(t.installment_plan_id as number) ?? []
+      list.push({
+        categoryId: t.category_id as number | null,
+        categoryName: t.category_name as string | null,
+        amount: -(t.amount as number)
+      })
+      parts.set(t.installment_plan_id as number, list)
+    }
+    return plans.map((p): InstallmentPlan => {
+      const categoryParts = parts.get(p.id as number) ?? [
+        { categoryId: p.category_id as number | null, categoryName: p.category_name as string | null, amount: p.total_amount as number }
+      ]
+      return {
         id: p.id as number,
         accountId: p.account_id as number,
         accountName: p.account_name as string,
         accountColor: p.account_color as string,
-        categoryId: p.category_id as number | null,
-        categoryName: p.category_name as string | null,
+        categoryId: categoryParts[0].categoryId,
+        categoryName: categoryParts[0].categoryName,
+        categoryParts,
         description: p.description as string,
         purchaseDate: p.purchase_date as string,
         totalAmount: p.total_amount as number,
         months: p.months as number,
         installments: installments.filter((i) => i.planId === p.id)
-      })
-    )
+      }
+    })
   },
 
   createInstallmentPlan(input) {
@@ -444,10 +478,14 @@ export const api: Api = {
     const db = getDb()
     const account = db.prepare('SELECT type FROM accounts WHERE id = ?').get(input.accountId) as Row | undefined
     check(account?.type === 'credit', 'Las compras a meses solo aplican a tarjetas de crédito')
-    if (input.categoryId !== null) {
-      const c = db.prepare('SELECT kind FROM categories WHERE id = ?').get(input.categoryId) as Row | undefined
+    const parts = input.categorySplits ?? [{ categoryId: input.categoryId, amount: input.totalAmount }]
+    if (input.categorySplits !== undefined) validateInstallmentSplits(input.categorySplits, input.totalAmount)
+    for (const p of parts) {
+      if (p.categoryId === null) continue
+      const c = db.prepare('SELECT kind FROM categories WHERE id = ?').get(p.categoryId) as Row | undefined
       check(c?.kind === 'expense', 'Elige una categoría de gasto')
     }
+    const isSplit = parts.length > 1
 
     return db.transaction(() => {
       const r = db
@@ -455,30 +493,35 @@ export const api: Api = {
           `INSERT INTO installment_plans (account_id, category_id, description, purchase_date, total_amount, months)
            VALUES (?, ?, ?, ?, ?, ?)`
         )
-        .run(input.accountId, input.categoryId, input.description.trim(), input.purchaseDate, input.totalAmount, input.months)
+        .run(input.accountId, isSplit ? null : parts[0].categoryId, input.description.trim(), input.purchaseDate, input.totalAmount, input.months)
       const planId = Number(r.lastInsertRowid)
       const insertInstallment = db.prepare(
         'INSERT INTO installments (plan_id, number, due_date, amount) VALUES (?, ?, ?, ?)'
       )
       for (const i of schedule) insertInstallment.run(planId, i.number, i.dueDate, i.amount)
-      // El banco aparta el total de la línea de crédito el día de la compra.
-      db.prepare(
-        `INSERT INTO transactions (date, account_id, amount, category_id, description, installment_plan_id)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      ).run(
-        input.purchaseDate,
-        input.accountId,
-        -input.totalAmount,
-        input.categoryId,
-        `${input.description.trim()} (${input.months} MSI)`,
-        planId
+      // El banco aparta el total de la línea de crédito el día de la compra. Si la compra se divide entre
+      // categorías, hay un cargo por categoría, ligados como un gasto dividido.
+      const splitId = isSplit ? Number(db.prepare('INSERT INTO splits DEFAULT VALUES').run().lastInsertRowid) : null
+      const insertCharge = db.prepare(
+        `INSERT INTO transactions (date, account_id, amount, category_id, description, installment_plan_id, split_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
+      const description = `${input.description.trim()} (${input.months} MSI)`
+      for (const p of parts) {
+        insertCharge.run(input.purchaseDate, input.accountId, -p.amount, p.categoryId, description, planId, splitId)
+      }
       return planId
     })()
   },
 
   deleteInstallmentPlan(id) {
-    getDb().prepare('DELETE FROM installment_plans WHERE id = ?').run(id)
+    const db = getDb()
+    db.transaction(() => {
+      db.prepare(
+        'DELETE FROM splits WHERE id IN (SELECT split_id FROM transactions WHERE installment_plan_id = ? AND split_id IS NOT NULL)'
+      ).run(id)
+      db.prepare('DELETE FROM installment_plans WHERE id = ?').run(id)
+    })()
   },
 
   setInstallmentPaid(id, paid) {

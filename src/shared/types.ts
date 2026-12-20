@@ -116,13 +116,22 @@ export interface Installment {
   paidAt: string | null
 }
 
+/** Cuánto (positivo, en centavos) de una compra a meses va a una categoría. */
+export interface InstallmentCategoryPart {
+  categoryId: number | null
+  amount: number
+}
+
 export interface InstallmentPlan {
   id: number
   accountId: number
   accountName: string
   accountColor: string
+  /** Si la compra está dividida entre categorías, es la primera; ver `categoryParts`. */
   categoryId: number | null
   categoryName: string | null
+  /** Reparto del total entre categorías (una sola parte si no está dividida). */
+  categoryParts: (InstallmentCategoryPart & { categoryName: string | null })[]
   description: string
   purchaseDate: string
   totalAmount: number
@@ -138,6 +147,11 @@ export interface InstallmentPlanInput {
   totalAmount: number
   months: number
   firstDueDate: string
+  /**
+   * Reparte la compra entre dos o más categorías de gasto distintas. Las partes deben sumar
+   * `totalAmount`; `categoryId` se ignora.
+   */
+  categorySplits?: InstallmentCategoryPart[]
 }
 
 export interface BudgetRow {

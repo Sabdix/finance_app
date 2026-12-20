@@ -159,12 +159,15 @@ export function buildCsv(kind: CsvExportKind, fromDate?: string, toDate?: string
   if (kind === 'installments') {
     const rows = db
       .prepare(
-        `SELECT p.description, a.name AS account, c.name AS category, p.purchase_date, p.total_amount, p.months,
-           i.number, i.due_date, i.amount, i.paid_at
+        `SELECT p.description, a.name AS account, p.purchase_date, p.total_amount, p.months,
+           i.number, i.due_date, i.amount, i.paid_at,
+           -- Una compra dividida entre categorías tiene un cargo por categoría; se listan todas.
+           (SELECT CASE WHEN COUNT(*) > 1 THEN group_concat(COALESCE(name, 'Sin categoría'), ' / ') ELSE MAX(name) END
+            FROM (SELECT c.name FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+                  WHERE t.installment_plan_id = p.id ORDER BY t.id)) AS category
          FROM installments i
          JOIN installment_plans p ON p.id = i.plan_id
          JOIN accounts a ON a.id = p.account_id
-         LEFT JOIN categories c ON c.id = p.category_id
          ORDER BY p.purchase_date, p.id, i.number`
       )
       .all() as Row[]
