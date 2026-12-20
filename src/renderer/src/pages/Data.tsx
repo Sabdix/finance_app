@@ -48,8 +48,9 @@ export function DataPage() {
         <Card>
           <h2 className="mb-1 font-semibold">Respaldos</h2>
           <p className="mb-4 text-sm text-slate-600">
-            Se guarda un respaldo automático al abrir la app (uno por día) y otro al cerrarla, y se conservan los{' '}
-            30 días más recientes. Si eliges una carpeta de iCloud Drive u OneDrive, tus respaldos quedan también
+            Se guarda un respaldo automático al abrir la app (si aún no hay uno del día) y otro cada vez que la cierras.
+            Cada respaldo es un archivo nuevo con la fecha y hora en el nombre, y se conservan los de los 30 días más
+            recientes. Si eliges una carpeta de iCloud Drive u OneDrive, tus respaldos quedan también
             fuera de este equipo.
           </p>
           <div className="mb-4 rounded-md bg-slate-50 px-3 py-2 font-mono text-xs break-all text-slate-600">

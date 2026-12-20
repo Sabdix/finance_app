@@ -8,6 +8,11 @@ export function today(): string {
   return toIsoDate(new Date())
 }
 
+/** Fecha y hora local para nombres de archivo: 'YYYY-MM-DD-HHMMSS'. Ordena alfabéticamente igual que en el tiempo. */
+export function fileTimestamp(d: Date = new Date()): string {
+  return `${toIsoDate(d)}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+}
+
 function parts(iso: string): [number, number, number] {
   const [y, m, d] = iso.split('-').map(Number)
   return [y, m, d]

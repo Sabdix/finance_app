@@ -40,7 +40,7 @@ app.whenReady().then(() => {
   // Primero el respaldo, con la base tal como la dejó la versión anterior; después las migraciones.
   backupBeforeMigrations()
   getDb()
-  autoBackup({ overwrite: false })
+  autoBackup({ onlyIfNoneToday: true })
   registerIpc()
   createWindow()
   app.on('activate', () => {
@@ -53,6 +53,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
-  autoBackup({ overwrite: true })
+  autoBackup({ onlyIfNoneToday: false })
   closeDb()
 })

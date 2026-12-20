@@ -4,7 +4,7 @@ import Database from 'better-sqlite3'
 import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron'
 import type { Api } from '@shared/api'
 import { centsToCsv, toCsv, type CsvValue } from '@shared/csv'
-import { today } from '@shared/dates'
+import { fileTimestamp, today } from '@shared/dates'
 import type { BackupFile, CsvExportKind } from '@shared/types'
 import { closeDb, dbPath, getDb } from './db/connection'
 import { MIGRATION_COUNT } from './db/migrations'
@@ -12,9 +12,15 @@ import { check, isIsoDate } from './db/validate'
 
 type Row = Record<string, unknown>
 
-/** Respaldos diarios automáticos: `finanzas-AAAA-MM-DD.db`. Solo estos se borran al rotar. */
-const DAILY_BACKUP = /^finanzas-\d{4}-\d{2}-\d{2}\.db$/
-export const BACKUPS_TO_KEEP = 30
+/**
+ * Respaldos normales: `finanzas-AAAA-MM-DD-HHMMSS.db` (hora local), uno nuevo cada vez. Los de versiones anteriores
+ * de la app se llamaban `finanzas-AAAA-MM-DD.db`. Solo estos se borran al rotar; el grupo captura el día.
+ */
+const ROTATING_BACKUP = /^finanzas-(\d{4}-\d{2}-\d{2})(-\d{6})?\.db$/
+/** Se conservan todos los respaldos de los últimos N días que tienen respaldos. */
+export const BACKUP_DAYS_TO_KEEP = 30
+
+const backupName = (): string => `finanzas-${fileTimestamp()}.db`
 
 // ---------- Ajustes ----------
 
@@ -43,7 +49,7 @@ export function backupFolder(): string {
 // ---------- Respaldos ----------
 
 /** Copia consistente de la base (incluye lo pendiente del WAL). Se escribe a un temporal y se renombra. */
-export function writeBackup(folder = backupFolder(), name = `finanzas-${today()}.db`): string {
+export function writeBackup(folder = backupFolder(), name = backupName()): string {
   mkdirSync(folder, { recursive: true })
   const target = join(folder, name)
   const tmp = `${target}.tmp`
@@ -53,16 +59,21 @@ export function writeBackup(folder = backupFolder(), name = `finanzas-${today()}
   return target
 }
 
-export function pruneBackups(folder: string, keep = BACKUPS_TO_KEEP): void {
-  const daily = readdirSync(folder).filter((f) => DAILY_BACKUP.test(f)).sort().reverse()
-  for (const f of daily.slice(keep)) unlinkSync(join(folder, f))
+/** Borra los respaldos normales de los días más viejos, conservando todos los de los `days` días más recientes. */
+export function pruneBackups(folder: string, days = BACKUP_DAYS_TO_KEEP): void {
+  const rotating = readdirSync(folder)
+    .map((f) => ({ f, day: ROTATING_BACKUP.exec(f)?.[1] }))
+    .filter((x): x is { f: string; day: string } => x.day !== undefined)
+  const keep = new Set([...new Set(rotating.map((x) => x.day))].sort().reverse().slice(0, days))
+  for (const { f, day } of rotating) if (!keep.has(day)) unlinkSync(join(folder, f))
 }
 
-/** Respaldo del día. Al abrir solo se crea si no existe; al cerrar se sobrescribe con lo capturado en el día. */
-export function autoBackup({ overwrite }: { overwrite: boolean }): void {
+/** Al abrir se respalda solo si aún no hay respaldo del día; al cerrar siempre se guarda uno nuevo. */
+export function autoBackup({ onlyIfNoneToday }: { onlyIfNoneToday: boolean }): void {
   try {
     const folder = backupFolder()
-    if (!overwrite && existsSync(join(folder, `finanzas-${today()}.db`))) return
+    const day = today()
+    if (onlyIfNoneToday && existsSync(folder) && readdirSync(folder).some((f) => ROTATING_BACKUP.exec(f)?.[1] === day)) return
     writeBackup(folder)
   } catch (e) {
     // Un respaldo fallido (p. ej. la carpeta de la nube no está disponible) no debe impedir usar la app.
@@ -80,7 +91,7 @@ export function backupBeforeMigrations(): string | null {
     const version = getDb({ migrate: false }).pragma('user_version', { simple: true }) as number
     // Una base nueva (versión 0) no tiene nada que respaldar.
     if (version === 0 || version >= MIGRATION_COUNT) return null
-    return writeBackup(backupFolder(), `finanzas-antes-de-migrar-v${version}-${today()}.db`)
+    return writeBackup(backupFolder(), `finanzas-antes-de-migrar-v${version}-${fileTimestamp()}.db`)
   } catch (e) {
     console.error('No se pudo respaldar antes de migrar:', e)
     return null
@@ -118,8 +129,7 @@ export function validateBackupFile(path: string): void {
 /** Reemplaza la base actual por el respaldo, guardando antes una copia de seguridad de la actual. */
 export function restoreFrom(path: string): void {
   validateBackupFile(path)
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
-  writeBackup(backupFolder(), `finanzas-antes-de-restaurar-${stamp}.db`)
+  writeBackup(backupFolder(), `finanzas-antes-de-restaurar-${fileTimestamp()}.db`)
   const target = dbPath()
   closeDb()
   for (const extra of [`${target}-wal`, `${target}-shm`]) if (existsSync(extra)) unlinkSync(extra)

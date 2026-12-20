@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, firstDueDateFor } from './dates'
+import { addMonths, fileTimestamp, firstDueDateFor } from './dates'
+
+describe('fileTimestamp', () => {
+  it('usa la hora local con ceros a la izquierda', () => {
+    expect(fileTimestamp(new Date(2026, 0, 5, 7, 3, 9))).toBe('2026-01-05-070309')
+  })
+})
 
 describe('addMonths', () => {
   it('cruza de año y recorta fin de mes', () => {

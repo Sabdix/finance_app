@@ -80,16 +80,38 @@ describe('CSV', () => {
 })
 
 describe('respaldos', () => {
-  it('escribe el respaldo y conserva solo los 30 diarios más recientes', () => {
+  it('conserva todos los respaldos de los 30 días más recientes, con o sin hora en el nombre', () => {
     const folder = join(dir, 'rotacion')
     mkdirSync(folder)
-    for (let d = 1; d <= 33; d++) writeFileSync(join(folder, `finanzas-2026-01-${String(d).padStart(2, '0')}.db`), '')
+    // Formato anterior (sin hora) para los días 1 a 30, y el nuevo con varios respaldos el 31 de enero y el 1 de febrero.
+    for (let d = 1; d <= 30; d++) writeFileSync(join(folder, `finanzas-2026-01-${String(d).padStart(2, '0')}.db`), '')
+    for (const f of ['finanzas-2026-01-31-090000.db', 'finanzas-2026-01-31-213015.db', 'finanzas-2026-02-01-080000.db'])
+      writeFileSync(join(folder, f), '')
     writeFileSync(join(folder, 'finanzas-antes-de-restaurar-x.db'), '')
     pruneBackups(folder)
     const files = readdirSync(folder)
-    expect(files).toHaveLength(31)
+    expect(files).toHaveLength(32)
     expect(files).not.toContain('finanzas-2026-01-01.db')
+    expect(files).not.toContain('finanzas-2026-01-02.db')
+    expect(files).toContain('finanzas-2026-01-03.db')
+    expect(files).toContain('finanzas-2026-01-31-090000.db')
     expect(files).toContain('finanzas-antes-de-restaurar-x.db')
+  })
+
+  it('cada respaldo es un archivo nuevo con fecha y hora', () => {
+    const folder = join(dir, 'con-hora')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 4, 6, 9, 5, 7))
+      const first = writeBackup(folder)
+      vi.setSystemTime(new Date(2026, 4, 6, 18, 30, 0))
+      const second = writeBackup(folder)
+      expect(first).toMatch(/finanzas-2026-05-06-090507\.db$/)
+      expect(second).toMatch(/finanzas-2026-05-06-183000\.db$/)
+      expect(readdirSync(folder).sort()).toEqual(['finanzas-2026-05-06-090507.db', 'finanzas-2026-05-06-183000.db'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('rechaza archivos que no son respaldos o son de una versión más nueva', () => {
@@ -124,7 +146,7 @@ describe('respaldos', () => {
     old.close()
 
     const backup = backupBeforeMigrations()!
-    expect(backup).toMatch(new RegExp(`finanzas-antes-de-migrar-v${MIGRATION_COUNT - 1}-\\d{4}-\\d{2}-\\d{2}\\.db$`))
+    expect(backup).toMatch(new RegExp(`finanzas-antes-de-migrar-v${MIGRATION_COUNT - 1}-\\d{4}-\\d{2}-\\d{2}-\\d{6}\\.db$`))
     const copy = new Database(backup, { readonly: true })
     expect(copy.pragma('user_version', { simple: true })).toBe(MIGRATION_COUNT - 1)
     expect(copy.prepare('SELECT name FROM accounts').all()).toEqual([{ name: 'Vieja' }])
