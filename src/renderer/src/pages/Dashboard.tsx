@@ -1,3 +1,4 @@
+import { summarizeByColor, type ColorSummary } from '@shared/colors'
 import { currentMonth, formatDate, today } from '@shared/dates'
 import { formatMoney } from '@shared/money'
 import type { Navigate } from '../App'
@@ -58,6 +59,8 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
         <Stat label="Deuda en tarjetas" cents={cardDebt} tone="bad" />
         <Stat label="De esa deuda, en MSI" cents={msiPending} />
       </div>
+
+      <ColorTotals groups={summarizeByColor(active)} />
 
       <BudgetStrip
         readyToAssign={budget.readyToAssign}
@@ -145,6 +148,54 @@ export function DashboardPage({ navigate }: { navigate: Navigate }) {
         </Card>
       </div>
     </>
+  )
+}
+
+/** Suma de las cuentas por el color asignado; en tarjetas, saldo y crédito disponible. */
+function ColorTotals({ groups }: { groups: ColorSummary[] }) {
+  const hasCredit = groups.some((g) => g.creditBalance !== null)
+  const amount = (cents: number | null, className = '') =>
+    cents === null ? <span className="text-slate-300">—</span> : <Money cents={cents} className={cents < 0 ? 'text-rose-600' : className} />
+  return (
+    <Card className="mb-6 p-0">
+      <h2 className="px-5 pt-4 pb-2 font-semibold">Por color</h2>
+      <table className="w-full text-sm">
+        <thead className="border-b border-slate-200 text-left text-xs text-slate-500 uppercase">
+          <tr>
+            <th className="px-5 py-2 font-medium">Color</th>
+            <th className="px-3 py-2 text-right font-medium">Débito y efectivo</th>
+            {hasCredit && (
+              <>
+                <th className="px-3 py-2 text-right font-medium">Saldo tarjetas</th>
+                <th className="px-5 py-2 text-right font-medium">Disponible tarjetas</th>
+              </>
+            )}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {groups.map((g) => (
+            <tr key={g.color}>
+              <td className="px-5 py-2">
+                <span className="flex items-center gap-2">
+                  <AccountDot color={g.color} />
+                  {g.name}
+                  <span className="text-xs text-slate-400">
+                    {g.accountCount} {g.accountCount === 1 ? 'cuenta' : 'cuentas'}
+                  </span>
+                </span>
+              </td>
+              <td className="px-3 py-2 text-right">{amount(g.cash)}</td>
+              {hasCredit && (
+                <>
+                  <td className="px-3 py-2 text-right">{amount(g.creditBalance)}</td>
+                  <td className="px-5 py-2 text-right">{amount(g.creditAvailable, 'text-emerald-700')}</td>
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   )
 }
 
